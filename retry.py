@@ -16,11 +16,17 @@ SUBNET_NAME = "subnet-20261203-1301"
 OS_NAME = "Canonical Ubuntu"
 OS_VERSION = "24.04"
 
+# OCI_CONFIG is the "Configuration file preview" text from the Oracle console, pasted whole.
+_pairs = dict(
+    line.split("=", 1)
+    for line in os.environ["OCI_CONFIG"].replace("\r", "").split("\n")
+    if "=" in line
+)
 config = {
-    "user": os.environ["OCI_USER_OCID"].strip(),
-    "tenancy": os.environ["OCI_TENANCY_OCID"].strip(),
-    "fingerprint": os.environ["OCI_FINGERPRINT"].strip(),
-    "region": os.environ["OCI_REGION"].strip(),
+    "user": _pairs["user"].strip(),
+    "tenancy": _pairs["tenancy"].strip(),
+    "fingerprint": _pairs["fingerprint"].strip(),
+    "region": _pairs["region"].strip(),
     "key_content": os.environ["OCI_PRIVATE_KEY"],
 }
 oci.config.validate_config(config)
