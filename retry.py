@@ -45,7 +45,7 @@ existing = [
     if i.lifecycle_state not in ("TERMINATED", "TERMINATING")
 ]
 if existing:
-    print(f"DONE: an instance named {NAME} already exists ({existing[0].lifecycle_state}). Nothing to do.")
+    print(f"::notice title=SERVER EXISTS::DONE: an instance named {NAME} already exists ({existing[0].lifecycle_state}). Nothing to do.")
     sys.exit(0)
 
 # 2. Look up the subnet and the newest Ubuntu 24.04 image for this shape.
@@ -102,7 +102,7 @@ for ad in identity.list_availability_domains(compartment).data:
             continue
         print(f"{short}: ERROR {e.status} {e.code}")
         sys.exit(1)
-    print(f"CREATED in {short}. Open the Oracle console to see the address.")
+    print(f"::notice title=SERVER CREATED::CREATED in {short}. Open the Oracle console to see the address.")
     sys.exit(0)
 
 print("No capacity in any availability domain this round.")
