@@ -2,7 +2,7 @@ name: retry
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -13,18 +13,27 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   retry:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 58
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install --quiet oci
-      - run: python retry.py
+      - id: try
+        run: python retry.py
         env:
+          LOOP_MINUTES: "50"
           OCI_CONFIG: ${{ secrets.OCI_CONFIG }}
           OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+      # Start the next run straight away, so the tries do not depend on the schedule.
+      - if: success() && steps.try.outputs.created != 'true'
+        run: gh workflow run retry.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

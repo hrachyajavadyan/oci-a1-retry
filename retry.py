@@ -46,6 +46,8 @@ existing = [
 ]
 if existing:
     print(f"::notice title=SERVER EXISTS::DONE: an instance named {NAME} already exists ({existing[0].lifecycle_state}). Nothing to do.")
+    with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+        f.write("created=true\n")
     sys.exit(0)
 
 # 2. Look up the subnet and the newest Ubuntu 24.04 image for this shape.
@@ -72,37 +74,65 @@ if not images:
 with open(os.path.join(os.path.dirname(__file__), "ssh_key.pub")) as f:
     ssh_key = f.read().strip()
 
-# 3. One attempt per availability domain.
-for ad in identity.list_availability_domains(compartment).data:
-    short = ad.name.split(":")[-1]
-    details = oci.core.models.LaunchInstanceDetails(
-        availability_domain=ad.name,
-        compartment_id=compartment,
-        display_name=NAME,
-        shape=SHAPE,
-        shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
-            ocpus=OCPUS, memory_in_gbs=MEMORY_GB
-        ),
-        source_details=oci.core.models.InstanceSourceViaImageDetails(
-            image_id=images[0].id, boot_volume_size_in_gbs=BOOT_GB
-        ),
-        create_vnic_details=oci.core.models.CreateVnicDetails(
-            subnet_id=subnets[0].id, assign_public_ip=True
-        ),
-        metadata={"ssh_authorized_keys": ssh_key},
-    )
-    try:
-        compute.launch_instance(details, retry_strategy=oci.retry.NoneRetryStrategy())
-    except oci.exceptions.ServiceError as e:
-        if e.status == 429:
-            print(f"{short}: too many requests - stopping this run")
-            sys.exit(0)
-        if e.status == 500 and "capacity" in (e.message or "").lower():
-            print(f"{short}: out of capacity")
-            continue
-        print(f"{short}: ERROR {e.status} {e.code}")
-        sys.exit(1)
-    print(f"::notice title=SERVER CREATED::CREATED in {short}. Open the Oracle console to see the address.")
-    sys.exit(0)
+# 3. Keep trying: one attempt per availability domain, every INTERVAL seconds, until the deadline.
+import time
 
-print("No capacity in any availability domain this round.")
+DEADLINE = time.time() + int(os.environ.get("LOOP_MINUTES", "50")) * 60
+INTERVAL = 120
+BACKOFF = 600
+ads = identity.list_availability_domains(compartment).data
+
+
+def mark_created():
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as f:
+            f.write("created=true\n")
+
+
+rounds = 0
+while True:
+    rounds += 1
+    wait = INTERVAL
+    for ad in ads:
+        short = ad.name.split(":")[-1]
+        details = oci.core.models.LaunchInstanceDetails(
+            availability_domain=ad.name,
+            compartment_id=compartment,
+            display_name=NAME,
+            shape=SHAPE,
+            shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
+                ocpus=OCPUS, memory_in_gbs=MEMORY_GB
+            ),
+            source_details=oci.core.models.InstanceSourceViaImageDetails(
+                image_id=images[0].id, boot_volume_size_in_gbs=BOOT_GB
+            ),
+            create_vnic_details=oci.core.models.CreateVnicDetails(
+                subnet_id=subnets[0].id, assign_public_ip=True
+            ),
+            metadata={"ssh_authorized_keys": ssh_key},
+        )
+        try:
+            compute.launch_instance(details, retry_strategy=oci.retry.NoneRetryStrategy())
+        except oci.exceptions.ServiceError as e:
+            if e.status == 429:
+                print(f"round {rounds} {short}: too many requests - pausing {BACKOFF // 60} min", flush=True)
+                wait = BACKOFF
+                break
+            if e.status == 500 and "capacity" in (e.message or "").lower():
+                continue
+            print(f"round {rounds} {short}: ERROR {e.status} {e.code}", flush=True)
+            sys.exit(1)
+        except Exception as e:  # network hiccup: try again next round
+            print(f"round {rounds} {short}: {type(e).__name__}", flush=True)
+            break
+        print(f"::notice title=SERVER CREATED::CREATED in {short}. Open the Oracle console to see the address.")
+        mark_created()
+        sys.exit(0)
+    else:
+        print(f"round {rounds}: out of capacity in all {len(ads)} zones", flush=True)
+    if time.time() + wait > DEADLINE:
+        break
+    time.sleep(wait)
+
+print(f"No capacity after {rounds} rounds. The next run continues.")
