@@ -91,6 +91,7 @@ def mark_created():
 
 
 rounds = 0
+throttled = 0
 while True:
     rounds += 1
     wait = INTERVAL
@@ -121,6 +122,7 @@ while True:
                 if e.status == 429:
                     print(f"round {rounds} {short}: too many requests - pausing {BACKOFF // 60} min", flush=True)
                     wait = BACKOFF
+                    throttled += 1
                     stop = True
                     break
                 if e.status == 500 and "capacity" in (e.message or "").lower():
@@ -142,4 +144,4 @@ while True:
         break
     time.sleep(wait)
 
-print(f"No capacity after {rounds} rounds. The next run continues.")
+print(f"::notice title=SUMMARY::No capacity after {rounds} rounds ({throttled} paused for too many requests). The next run continues.")
