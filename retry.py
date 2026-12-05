@@ -9,8 +9,8 @@ import oci
 
 NAME = "armax"
 SHAPE = "VM.Standard.A1.Flex"
-OCPUS = 2
-MEMORY_GB = 12
+# Sizes to ask for, in order: the wanted one first, then the smaller fallback.
+SIZES = [(2, 12), (1, 6)]
 BOOT_GB = 100
 SUBNET_NAME = "subnet-20261203-1301"
 OS_NAME = "Canonical Ubuntu"
@@ -94,43 +94,50 @@ rounds = 0
 while True:
     rounds += 1
     wait = INTERVAL
-    for ad in ads:
-        short = ad.name.split(":")[-1]
-        details = oci.core.models.LaunchInstanceDetails(
-            availability_domain=ad.name,
-            compartment_id=compartment,
-            display_name=NAME,
-            shape=SHAPE,
-            shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
-                ocpus=OCPUS, memory_in_gbs=MEMORY_GB
-            ),
-            source_details=oci.core.models.InstanceSourceViaImageDetails(
-                image_id=images[0].id, boot_volume_size_in_gbs=BOOT_GB
-            ),
-            create_vnic_details=oci.core.models.CreateVnicDetails(
-                subnet_id=subnets[0].id, assign_public_ip=True
-            ),
-            metadata={"ssh_authorized_keys": ssh_key},
-        )
-        try:
-            compute.launch_instance(details, retry_strategy=oci.retry.NoneRetryStrategy())
-        except oci.exceptions.ServiceError as e:
-            if e.status == 429:
-                print(f"round {rounds} {short}: too many requests - pausing {BACKOFF // 60} min", flush=True)
-                wait = BACKOFF
+    created = False
+    stop = False
+    for ocpus, memory_gb in SIZES:
+        for ad in ads:
+            short = ad.name.split(":")[-1]
+            details = oci.core.models.LaunchInstanceDetails(
+                availability_domain=ad.name,
+                compartment_id=compartment,
+                display_name=NAME,
+                shape=SHAPE,
+                shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
+                    ocpus=ocpus, memory_in_gbs=memory_gb
+                ),
+                source_details=oci.core.models.InstanceSourceViaImageDetails(
+                    image_id=images[0].id, boot_volume_size_in_gbs=BOOT_GB
+                ),
+                create_vnic_details=oci.core.models.CreateVnicDetails(
+                    subnet_id=subnets[0].id, assign_public_ip=True
+                ),
+                metadata={"ssh_authorized_keys": ssh_key},
+            )
+            try:
+                compute.launch_instance(details, retry_strategy=oci.retry.NoneRetryStrategy())
+            except oci.exceptions.ServiceError as e:
+                if e.status == 429:
+                    print(f"round {rounds} {short}: too many requests - pausing {BACKOFF // 60} min", flush=True)
+                    wait = BACKOFF
+                    stop = True
+                    break
+                if e.status == 500 and "capacity" in (e.message or "").lower():
+                    continue
+                print(f"round {rounds} {short}: ERROR {e.status} {e.code}", flush=True)
+                sys.exit(1)
+            except Exception as e:  # network hiccup: try again next round
+                print(f"round {rounds} {short}: {type(e).__name__}", flush=True)
+                stop = True
                 break
-            if e.status == 500 and "capacity" in (e.message or "").lower():
-                continue
-            print(f"round {rounds} {short}: ERROR {e.status} {e.code}", flush=True)
-            sys.exit(1)
-        except Exception as e:  # network hiccup: try again next round
-            print(f"round {rounds} {short}: {type(e).__name__}", flush=True)
+            print(f"::notice title=SERVER CREATED::CREATED in {short} with {ocpus} OCPU / {memory_gb} GB. Open the Oracle console to see the address.")
+            mark_created()
+            sys.exit(0)
+        if stop:
             break
-        print(f"::notice title=SERVER CREATED::CREATED in {short}. Open the Oracle console to see the address.")
-        mark_created()
-        sys.exit(0)
-    else:
-        print(f"round {rounds}: out of capacity in all {len(ads)} zones", flush=True)
+    if not stop:
+        print(f"round {rounds}: out of capacity in all {len(ads)} zones, both sizes", flush=True)
     if time.time() + wait > DEADLINE:
         break
     time.sleep(wait)
