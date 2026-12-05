@@ -97,7 +97,8 @@ while True:
     wait = INTERVAL
     created = False
     stop = False
-    for ocpus, memory_gb in SIZES:
+    # One size per round, alternating: six requests in a row made Oracle answer "too many requests".
+    for ocpus, memory_gb in [SIZES[(rounds - 1) % len(SIZES)]]:
         for ad in ads:
             short = ad.name.split(":")[-1]
             details = oci.core.models.LaunchInstanceDetails(
@@ -139,7 +140,7 @@ while True:
         if stop:
             break
     if not stop:
-        print(f"round {rounds}: out of capacity in all {len(ads)} zones, both sizes", flush=True)
+        print(f"round {rounds}: out of capacity in all {len(ads)} zones ({ocpus} OCPU / {memory_gb} GB)", flush=True)
     if time.time() + wait > DEADLINE:
         break
     time.sleep(wait)
